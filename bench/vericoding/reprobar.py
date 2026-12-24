@@ -45,7 +45,7 @@ def reprobar(fila: dict) -> dict:
         if vd["fase"] == "compile":  # no debería: el intento compiló con el probador de entonces
             ultimo_motivo = f"compile: {vd['error'].get('code')}"
             continue
-        if vd["principal"] == 2:
+        if vd["principal"] >= 2:
             principal_at = principal_at or a["n"]
         if vd["fase"] == "proven":
             proven_at = a["n"]

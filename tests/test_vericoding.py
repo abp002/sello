@@ -60,6 +60,12 @@ def test_veredicto_exige_nivel_2_en_todo_el_cierre_menos_los_congelados():
     assert v["fase"] == "compile" and v["error"]["code"] == "E201"
 
 
+def test_veredicto_cuenta_el_nivel_3_como_probado():
+    """Regresión del issue #8: con `== 2`, lo probado con contrato único salía como sin probar."""
+    v = H.veredicto(_check({"frozen": 3, "mine": 3, "solve": 3}), CODE, "solve", {"frozen"})
+    assert v["fase"] == "proven" and v["sin_probar"] == [] and v["congelados_sin_probar"] == []
+
+
 def test_resumen_cuenta_probadas_aceptadas_y_motivos():
     base = {"source": "apps", "cond": "sello_contrato", "model": "haiku", "helpers": [], "congelados_sin_probar": [],
             "notas": [], "cost": 0.01, "tokens_in": 10, "tokens_out": 5, "thinking": 0, "ms": 100}

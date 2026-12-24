@@ -104,11 +104,11 @@ def veredicto(r: dict, code: str, fn: str, congelados: set[str]) -> dict:
     niveles = {f["name"]: f.get("level", 1) for f in r["functions"]}
     razones = {f["name"]: f.get("unproven", "") for f in r["functions"]}
     cc = cierre(code, fn, congelados) or {fn}
-    sin_probar = sorted(n for n in cc if niveles.get(n, 1) != 2)
+    sin_probar = sorted(n for n in cc if niveles.get(n, 1) < 2)
     return {"fase": "proven" if not sin_probar else "unproven", "niveles": niveles,
             "principal": niveles.get(fn, 1), "sin_probar": sin_probar,
             "motivos": {n: razones.get(n, "") for n in sin_probar},
-            "congelados_sin_probar": sorted(n for n in congelados if niveles.get(n, 1) != 2)}
+            "congelados_sin_probar": sorted(n for n in congelados if niveles.get(n, 1) < 2)}
 
 
 # ---------- llamadas sin respuesta ----------
@@ -173,7 +173,7 @@ def run_one(t: Tarea, model: str, max_attempts: int) -> dict:
             if fase in ("unproven", "proven"):
                 accepted_at = accepted_at or i
                 aceptado, ultimo = code, vd
-                if vd["principal"] == 2:
+                if vd["principal"] >= 2:
                     principal_at = principal_at or i
             if fase == "proven":
                 proven_at = i
