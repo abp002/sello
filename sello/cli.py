@@ -11,6 +11,7 @@ from pathlib import Path
 from .checker import Checker
 from .compile import check_source, compile_source, prove, run_examples
 from .errors import SelloError
+from .goals import explain
 from .interp import fmt
 from .parser import parse_expr
 from .store import Store
@@ -83,7 +84,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     src = Path(args.file).read_text()
     try:
         store = Store(args.store) if args.store else None
-        return _out(check_source(src, prover=not args.no_prover, store=store))
+        return _out(explain(check_source(src, prover=not args.no_prover, store=store), src, store))
     except SelloError as e:
         return _out({"ok": False, "error": e.to_dict()}, 1)
 

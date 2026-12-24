@@ -201,7 +201,10 @@ All errors are JSON: `{"code", "where", "what", "fix", "example"}`. Codes are st
 `sello check FILE` parses, typechecks, runs every example and proves what it can. Output
 is JSON: `{"ok": true, "functions": [{"name", "signature", "examples", "level"}, ...],
 "proven": N}` or `{"ok": false, "error": {...}}`. A function at level 1 also carries
-`"unproven"`: why the prover could not decide. A proven one carries `"determined"`, and
-`"witness"` when it is `ambiguous`. A hole carries `"hole": true`, and
+`"unproven"`: why the prover could not decide. When it was `undecided`, `"open"` lists the goals it
+could not close: `goal`, the branch of the body where it stays open (`when`), what that branch returns
+(`result`), and the facts available there (`known`: `requires` and what the contracts of the called
+functions promise; `...` marks a cut). When `known` is not enough to conclude `goal`, a called function promises too
+little: strengthen its `ensures`. A proven one carries `"determined"`, and `"witness"` when it is `ambiguous`. A hole carries `"hole": true`, and
 `"pending"` counts the examples that reach a hole. `sello mcp` serves the same API to agents
 over MCP (stdio); its `sello_spec` tool returns this document.

@@ -22,12 +22,13 @@ from pathlib import Path
 from .checker import Checker, signature
 from .compile import determine, level, run_examples
 from .errors import SelloError
+from .goals import explain_program, undecided, with_names
 from .hash import _sccs, callees, contract_hashes, hash_program, short
 from .interp import Interpreter
 from .nodes import Call, Expr, Fn, Program
 from .parser import parse
 from .pretty import unparse, unparse_fn
-from .prover import PROVEN, Verdict, prove_program
+from .prover import PROVEN, UNKNOWN, Verdict, prove_program
 from .unique import UNIQUE, Uniqueness
 from .verifier import fingerprint, same
 
@@ -326,7 +327,16 @@ class Store:
             for name in comp:
                 self._alias(name, hashes[name])
         self.db.commit()
-        return [self._added(f.name, hashes[f.name], cached[f.name]) for f in program.fns]
+        why = self._why({n: v for n, v in (verdicts or {}).items() if not cached[n]}, linked, external)
+        return [{**self._added(f.name, hashes[f.name], cached[f.name]), **why.get(f.name, {})} for f in program.fns]
+
+    @staticmethod
+    def _why(verdicts: dict[str, Verdict], linked: Program, external: dict[str, str]) -> dict[str, dict]:
+        """Por qué no llegó a nivel 2 lo que se acaba de verificar: el motivo y, si quedó sin decidir,
+        los objetivos abiertos (`goals`). Se dice al añadir y no se guarda: no es del certificado."""
+        out = {n: {"unproven": v.reason} for n, v in verdicts.items() if v.status == UNKNOWN}
+        got = explain_program(linked, [n for n, d in out.items() if undecided(UNKNOWN, d["unproven"])])
+        return {n: with_names({**d, **got.get(n, {})}, external) for n, d in out.items()}
 
     def _added(self, name: str, h: str, cached: bool) -> dict:
         d = {"name": name, "hash": short(h), "cached": cached, **self._authorship(h)}

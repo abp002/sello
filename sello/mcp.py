@@ -20,6 +20,7 @@ from mcp.server.mcpserver import MCPServer
 
 from .compile import check_source
 from .errors import SelloError
+from .goals import explain
 from .store import Store
 
 SPEC = Path(__file__).resolve().parents[1] / "spec" / "SPEC.md"
@@ -62,7 +63,8 @@ def build(store_path: str, author: str | None = None) -> MCPServer:
     @_guard
     def sello_check(source: str) -> dict:
         """Parse, typecheck, run the examples and prove the contracts of a Sello program (source text). A function the source calls but does not define is taken from the store by name (read its contract with sello_sig; do not copy it). Nothing is stored."""
-        return check_source(source, store=store())
+        db = store()
+        return explain(check_source(source, store=db), source, db)
 
     @server.tool()
     @_guard
