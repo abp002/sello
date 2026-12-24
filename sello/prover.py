@@ -64,7 +64,7 @@ from .nodes import (
     TInt, TList, TOption, TText, Type, Unary, unify,
 )
 from .parser import parse
-from .pretty import unparse, unparse_fn
+from .pretty import text, unparse, unparse_fn, unparse_pat
 
 # Lo que decide es el trabajo de Z3 (`rlimit`), no el reloj: la carga de la máquina no cambia el
 # veredicto (ALE-175). Pero Z3 5.1 no gasta siempre el mismo trabajo con la misma entrada (depende
@@ -115,6 +115,8 @@ PHASES: tuple = (("s", False, 500_000), ("s", True, 1_500_000), ("u", False, 500
 # decidían los nombres (en el fichero, la entrada mala; enlazado desde el almacén, una buena), y
 # con un candidato más el enlazado da el mismo E201.
 RETRIES = 3
+BRANCH_WORK = ((False, 500_000), (True, 1_000_000))  # por `ensures` y rama: (mbqi, tope)
+MAX_CASES = 16  # ramas del cuerpo que se prueban por separado (issue #9)
 
 
 @dataclass
@@ -1084,6 +1086,100 @@ def _setup(tr: Translator, fn: Fn, env: Env) -> z3.Solver:
     return s
 
 
+# ---------- rama a rama (issue #9) ----------
+
+class Case:
+    """Una rama del cuerpo: su camino en Z3, sus condiciones en texto y lo que devuelve."""
+
+    def __init__(self, path: list, when: list[str], seen: list[Expr], env: Env, result: Expr) -> None:
+        self.path, self.when, self.seen, self.env, self.result = path, when, seen, env, result
+
+
+def cases(tr: Translator, e: Expr, env: Env, path: list, when: list[str], seen: list[Expr]) -> list[Case]:
+    """Las ramas de `e` por sus `if` y `match` de cola. Un `if` dentro de una suma no parte nada."""
+    if isinstance(e, If):
+        c = tr.expr(e.cond, env, path, BOOL)
+        no = f"not ({text(e.cond)})"
+        return (cases(tr, e.then, env, [*path, c], [*when, text(e.cond)], [*seen, e.cond])
+                + cases(tr, e.otherwise, env, [*path, z3.Not(c)], [*when, no], [*seen, e.cond]))
+    if isinstance(e, Match):
+        st = tr.type_at(e.subject, env, None)
+        s = tr.expr(e.subject, env, path, st)
+        out: list[Case] = []
+        negs: list = []
+        for arm in e.arms:
+            cond, binds = tr.pattern(arm.pattern, s, st)
+            env2 = env
+            for name, (v, t) in binds.items():
+                env2 = env2.bind(name, v, t)
+            label = f"{text(e.subject)} is {unparse_pat(arm.pattern)}"
+            out += cases(tr, arm.body, env2, [*path, *negs, cond], [*when, label], [*seen, e.subject])
+            negs.append(z3.Not(cond))
+        return out
+    return [Case(path, when, seen, env, e)]
+
+
+def branch_goals(tr: Translator, fn: Fn, env: Env) -> tuple[list[Case], list[list[tuple[list, z3.BoolRef]]], list]:
+    """Las ramas del cuerpo, cada `ensures` en cada una (con su camino: el de la rama y los `ensures`
+    anteriores) y los hechos nuevos que salen al traducirlos. Se llama tras `_setup`. Las ramas
+    cubren todos los casos (`c` y `not c`; un `match` es exhaustivo, E404), así que un `ensures`
+    probado en todas está probado. Con más de MAX_CASES no se parte: el cuerpo entero es la rama."""
+    n = len(tr.facts)
+    collect, tr.collect = tr.collect, True
+    kept = len(tr.obligations)  # las de aquí repiten las de `_setup`
+    try:
+        cs = cases(tr, fn.body, env, [], [], [])
+        if len(cs) > MAX_CASES:
+            cs = [Case([], [], [], env, fn.body)]
+        rows = []
+        for c in cs:
+            renv = env.bind("result", tr.expr(c.result, c.env, c.path, fn.ret), fn.ret)
+            prev: list = []
+            row = []
+            for e in fn.ensures:
+                prop = tr.expr(e, renv, [*c.path, *prev], BOOL)
+                row.append(([*c.path, *prev], prop))
+                prev.append(prop)
+            rows.append(row)
+    finally:
+        tr.collect = collect
+        del tr.obligations[kept:]
+    return cs, rows, tr.facts[n:]
+
+
+def by_branches(program: Program, fn: Fn, js: list[int], budget: Budget) -> set[int]:
+    """Qué `ensures` de `js` (por su índice) se prueban en todas las ramas del cuerpo. Con un contexto
+    de Z3 propio: sobre el solver de las fases de antes, lo que ya aprendió hacía perder las mismas
+    pruebas que uno limpio cierra en menos de un segundo. Solo prueba: refutar es cosa de `search`."""
+    closed: set[int] = set()
+    ctx = z3.Context()
+    shared: Translator | None = None
+    for uf_arith in (False, True) if _var_divisor(program) else (False,):
+        left = [j for j in js if j not in closed]
+        if not left or not budget.left():
+            break
+        try:
+            tr = Translator(program, fn, ctx, shared=shared, uf_arith=uf_arith)
+            env = Env({p.name: z3.Const(p.name, tr.sort(p.type)) for p in fn.params}, {p.name: p.type for p in fn.params})
+            s = _setup(tr, fn, env)
+            cs, rows, facts = branch_goals(tr, fn, env)
+        except Unsupported:
+            break
+        if len(cs) < 2:
+            break  # una sola rama es lo que ya se preguntó
+        shared = tr
+        s.add(*facts)
+        for j in left:
+            for row in rows:
+                one = z3.Solver(ctx=ctx)  # uno por pregunta: el resultado no depende de las de antes
+                one.add(*s.assertions())
+                if not decide([(one, *row[j], mbqi, cap) for mbqi, cap in BRANCH_WORK], ctx, budget, lambda m: None)[0]:
+                    break
+            else:
+                closed.add(j)
+    return closed
+
+
 def _var_divisor(program: Program) -> bool:
     """¿Hay `/` o `%` con divisor no literal en el programa? Se decide antes de traducir: solo
     construir el traductor de la fase u declara símbolos en el contexto de Z3, y eso basta para
@@ -1149,6 +1245,8 @@ def prove(program: Program, fn: Fn, interp: Interpreter | None = None,
         return valid
 
     reason = ""
+    # Qué `ensures` es cada obligación: entre ellas van las de sus propias llamadas e índices.
+    which = {k: j for j, k in enumerate(k for k, o in enumerate(tr.obligations) if o.code == "E201")}
     try:
         undecided: list[int] = []
         for k in range(len(tr.obligations)):
@@ -1169,6 +1267,10 @@ def prove(program: Program, fn: Fn, interp: Interpreter | None = None,
                     undecided = [k for k in undecided if not budget.left() or attempt(k, phases_u) is None]
             except Unsupported:
                 pass
+        # Lo que ni así se decide va rama a rama (issue #9), también al final y solo si hace falta.
+        if undecided and budget.left():
+            closed = by_branches(program, fn, [which[k] for k in undecided if k in which], budget)
+            undecided = [k for k in undecided if which.get(k) not in closed]
         # Lo que sigue sin decidir y tuvo un candidato que no se reproducía pide otros: lo decidía
         # el primer modelo de Z3, y ese depende hasta de los nombres. Va al final, como la fase u,
         # para no quitarle trabajo a las pruebas; y solo puede refutar.

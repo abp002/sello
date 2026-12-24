@@ -26,16 +26,16 @@ from .builtins import NAMES as BUILTINS
 from .checker import Checker
 from .errors import SelloError
 from .hash import short
-from .nodes import BOOL, Binary, Call, Expr, Fn, If, Match, Name, Program, Quant, children
+from .nodes import Call, Expr, Fn, Match, Name, Program, Quant, children
 from .parser import parse
-from .pretty import unparse, unparse_fn, unparse_pat
+from .pretty import text, unparse, unparse_fn
 from .prover import (
-    _ABANDONED, UNKNOWN, Budget, Env, Stuck, Translator, Unsupported, _child_cmd, _free, _setup, _var_divisor, decide,
+    _ABANDONED, UNKNOWN, Budget, Env, Stuck, Translator, Unsupported, _child_cmd, _free, _setup, _var_divisor,
+    branch_goals, decide,
 )
 
 GOALS_MS = 15_000            # reloj del proceso entero: lo que no llegue se queda sin `open`
 WORK = (500_000, 1_000_000)  # por objetivo: solo E-matching, y con MBQI
-MAX_CASES = 16               # ramas del cuerpo que se miran por separado
 MAX_OPEN = 3                 # objetivos que se enseñan; los demás se cuentan en `more_open`
 MAX_KNOWN = 12               # hechos por objetivo; si hay más, el último es "..."
 MAX_TEXT = 300               # y lo que ocupa cada texto (un contrato traducido de Dafny llega a 2.000)
@@ -66,12 +66,6 @@ def substitute(e: Expr, by: dict[str, Expr]) -> Expr:
         elif isinstance(v, list):
             setattr(out, k, [substitute(x, by) if isinstance(x, Expr) else x for x in v])
     return out
-
-
-def text(e: Expr) -> str:
-    """Como `unparse`, sin los paréntesis que envuelven una expresión entera."""
-    s = unparse(e)
-    return s[1:-1] if isinstance(e, Binary) else s
 
 
 def _calls(e: Expr) -> list[Call]:
@@ -106,38 +100,7 @@ def known(program: Program, fn: Fn, exprs: list[Expr]) -> list[str]:
     return list(dict.fromkeys(out + [text(r) for r in fn.requires]))
 
 
-# ---------- ramas ----------
-
-class Case:
-    """Una rama del cuerpo: su camino en Z3, sus condiciones en texto y lo que devuelve."""
-
-    def __init__(self, path: list, when: list[str], seen: list[Expr], env: Env, result: Expr) -> None:
-        self.path, self.when, self.seen, self.env, self.result = path, when, seen, env, result
-
-
-def cases(tr: Translator, e: Expr, env: Env, path: list, when: list[str], seen: list[Expr]) -> list[Case]:
-    """Las ramas de `e` por sus `if` y `match` de cola. Un `if` dentro de una suma no parte nada."""
-    if isinstance(e, If):
-        c = tr.expr(e.cond, env, path, BOOL)
-        no = f"not ({text(e.cond)})"
-        return (cases(tr, e.then, env, [*path, c], [*when, text(e.cond)], [*seen, e.cond])
-                + cases(tr, e.otherwise, env, [*path, z3.Not(c)], [*when, no], [*seen, e.cond]))
-    if isinstance(e, Match):
-        st = tr.type_at(e.subject, env, None)
-        s = tr.expr(e.subject, env, path, st)
-        out: list[Case] = []
-        negs: list = []
-        for arm in e.arms:
-            cond, binds = tr.pattern(arm.pattern, s, st)
-            env2 = env
-            for name, (v, t) in binds.items():
-                env2 = env2.bind(name, v, t)
-            label = f"{text(e.subject)} is {unparse_pat(arm.pattern)}"
-            out += cases(tr, arm.body, env2, [*path, *negs, cond], [*when, label], [*seen, e.subject])
-            negs.append(z3.Not(cond))
-        return out
-    return [Case(path, when, seen, env, e)]
-
+# ---------- objetivos ----------
 
 class Side:
     """Un traductor con su solver y las ramas ya traducidas. La aritmética exacta y la de la fase
@@ -149,19 +112,8 @@ class Side:
         self.solver = _setup(tr, fn, env)
         # Las de llamadas, índices y divisiones, y las de los propios `ensures`, ya con su camino.
         self.safety = [o for o in tr.obligations if o.code != "E201"]
-        n = len(tr.facts)
-        self.cases = cases(tr, fn.body, env, [], [], [])
-        self.ensures: list[list[tuple[list, z3.BoolRef]]] = []  # por rama, cada `ensures` y su camino
-        for c in self.cases[:MAX_CASES]:
-            renv = env.bind("result", tr.expr(c.result, c.env, c.path, fn.ret), fn.ret)
-            prev: list = []
-            row = []
-            for e in fn.ensures:
-                prop = tr.expr(e, renv, [*c.path, *prev], BOOL)
-                row.append(([*c.path, *prev], prop))
-                prev.append(prop)
-            self.ensures.append(row)
-        self.solver.add(*tr.facts[n:])
+        self.cases, self.ensures, facts = branch_goals(tr, fn, env)
+        self.solver.add(*facts)
 
 
 def _proven(goals: list[tuple[z3.Solver, list, z3.BoolRef]], ctx: z3.Context, budget: Budget) -> bool | None:
@@ -187,7 +139,7 @@ def open_goals(program: Program, fn: Fn, budget: Budget | None = None) -> list[d
             if _proven([(s.solver, s.safety[k].path, s.safety[k].prop) for s in sides], ctx, budget) is False:
                 out.append({"goal": o.what.replace("`", ""), "known": known(program, fn, [fn.body])})
         for j, e in enumerate(fn.ensures):
-            for i, c in enumerate(first.cases[:MAX_CASES]):
+            for i, c in enumerate(first.cases):
                 if _proven([(s.solver, *s.ensures[i][j]) for s in sides], ctx, budget) is not False:
                     continue
                 d: dict = {"goal": f"ensures {text(e)}"}

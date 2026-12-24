@@ -48,6 +48,12 @@ def unparse(e: Expr) -> str:
     raise TypeError(f"nodo desconocido: {e!r}")
 
 
+def text(e: Expr) -> str:
+    """Como `unparse`, sin los paréntesis que envuelven una expresión entera."""
+    s = unparse(e)
+    return s[1:-1] if isinstance(e, Binary) else s
+
+
 def operando(e: Expr) -> str:
     """Lo que se parsea hasta el final de la expresión (`if`, `match`, cuantificadores) o
     liga más flojo que cualquier operador binario (`not`) va entre paréntesis como operando,

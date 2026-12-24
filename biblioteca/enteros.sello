@@ -1,0 +1,70 @@
+fn abs(n: Int) -> Int
+  requires n == n
+  ensures result >= 0
+  ensures result == n or result == -n
+  effects pure
+  example abs(-3) == 3
+  example abs(0) == 0
+{ if n < 0 then -n else n }
+
+fn min(a: Int, b: Int) -> Int
+  requires a == a
+  ensures result <= a and result <= b
+  ensures result == a or result == b
+  effects pure
+  example min(2, 5) == 2
+{ if a <= b then a else b }
+
+fn max(a: Int, b: Int) -> Int
+  requires a == a
+  ensures result >= a and result >= b
+  ensures result == a or result == b
+  effects pure
+  example max(2, 5) == 5
+{ if a >= b then a else b }
+
+fn sign(n: Int) -> Int
+  requires n == n
+  ensures n <= 0 or result == 1
+  ensures n >= 0 or result == -1
+  ensures n != 0 or result == 0
+  effects pure
+  example sign(-9) == -1
+  example sign(0) == 0
+{ if n > 0 then 1 else if n < 0 then -1 else 0 }
+
+fn clamp(n: Int, lo: Int, hi: Int) -> Int
+  requires lo <= hi
+  ensures lo <= result and result <= hi
+  ensures n < lo or n > hi or result == n
+  ensures n >= lo or result == lo
+  ensures n <= hi or result == hi
+  effects pure
+  example clamp(12, 0, 10) == 10
+  example clamp(5, 0, 10) == 5
+{ if n < lo then lo else if n > hi then hi else n }
+
+fn is_even(n: Int) -> Bool
+  requires n == n
+  ensures result == (n % 2 == 0)
+  effects pure
+  example is_even(4)
+  example not is_even(-3)
+{ n % 2 == 0 }
+
+fn power(b: Int, e: Int) -> Int
+  requires e >= 0
+  ensures e != 0 or result == 1
+  ensures e == 0 or result == b * power(b, e - 1)
+  effects pure
+  example power(2, 10) == 1024
+  example power(5, 0) == 1
+{ if e == 0 then 1 else b * power(b, e - 1) }
+
+fn sum_to(n: Int) -> Int
+  requires n >= 0
+  ensures result == (sum i in 0..n + 1: i)
+  ensures 2 * result == n * (n + 1)
+  effects pure
+  example sum_to(4) == 10
+{ if n == 0 then 0 else n + sum_to(n - 1) }

@@ -1,0 +1,156 @@
+fn length(xs: List[Int]) -> Int
+  requires xs == xs
+  ensures result == len(xs)
+  effects pure
+  example length([7, 8]) == 2
+{ match xs { [] => 0 [_, ..t] => 1 + length(t) } }
+
+fn sum_of(xs: List[Int]) -> Int
+  requires xs == xs
+  ensures result == (sum x in xs: x)
+  effects pure
+  example sum_of([1, 2, 3]) == 6
+{ match xs { [] => 0 [h, ..t] => h + sum_of(t) } }
+
+fn member(xs: List[Int], x: Int) -> Bool
+  requires xs == xs
+  ensures result == contains(xs, x)
+  effects pure
+  example member([1, 2], 2)
+  example not member([1, 2], 3)
+{ match xs { [] => false [h, ..t] => h == x or member(t, x) } }
+
+fn occurrences(xs: List[Int], x: Int) -> Int
+  requires xs == xs
+  ensures result == count(xs, x)
+  ensures result >= 0
+  ensures len(xs) == 0 or result == (if xs[0] == x then 1 else 0) + occurrences(tail(xs), x)
+  ensures (result > 0) == contains(xs, x)
+  effects pure
+  example occurrences([1, 2, 1], 1) == 2
+{ match xs { [] => 0 [h, ..t] => if h == x then 1 + occurrences(t, x) else occurrences(t, x) } }
+
+fn get(xs: List[Int], i: Int) -> Int
+  requires i >= 0 and i < len(xs)
+  ensures result == xs[i]
+  effects pure
+  example get([4, 5, 6], 1) == 5
+{ match xs { [] => 0 [h, ..t] => if i == 0 then h else get(t, i - 1) } }
+
+fn first(xs: List[Int]) -> Option[Int]
+  requires xs == xs
+  ensures len(xs) > 0 or result == None
+  ensures len(xs) == 0 or result == Some(xs[0])
+  effects pure
+  example first([4, 5]) == Some(4)
+  example first([]) == None
+{ match xs { [] => None [h, .._] => Some(h) } }
+
+fn last(xs: List[Int]) -> Int
+  requires len(xs) > 0
+  ensures result == xs[len(xs) - 1]
+  effects pure
+  example last([4, 5]) == 5
+{ match xs { [] => 0 [h, ..t] => if t == [] then h else last(t) } }
+
+fn take(xs: List[Int], k: Int) -> List[Int]
+  requires k >= 0 and k <= len(xs)
+  ensures len(result) == k
+  ensures forall i in 0..k: result[i] == xs[i]
+  effects pure
+  example take([1, 2, 3], 2) == [1, 2]
+{ if k == 0 then [] else match xs { [] => [] [h, ..t] => [h] ++ take(t, k - 1) } }
+
+fn drop(xs: List[Int], k: Int) -> List[Int]
+  requires k >= 0 and k <= len(xs)
+  ensures len(result) == len(xs) - k
+  ensures forall i in 0..len(result): result[i] == xs[i + k]
+  effects pure
+  example drop([1, 2, 3], 1) == [2, 3]
+{ if k == 0 then xs else match xs { [] => [] [_, ..t] => drop(t, k - 1) } }
+
+fn reverse(xs: List[Int]) -> List[Int]
+  requires xs == xs
+  ensures len(result) == len(xs)
+  ensures forall i in 0..len(xs): result[i] == xs[len(xs) - 1 - i]
+  effects pure
+  example reverse([1, 2, 3]) == [3, 2, 1]
+{ match xs { [] => [] [h, ..t] => reverse(t) ++ [h] } }
+
+fn replicate(x: Int, k: Int) -> List[Int]
+  requires k >= 0
+  ensures len(result) == k
+  ensures forall y in result: y == x
+  effects pure
+  example replicate(7, 3) == [7, 7, 7]
+{ if k == 0 then [] else [x] ++ replicate(x, k - 1) }
+
+fn range(a: Int, b: Int) -> List[Int]
+  requires a <= b
+  ensures len(result) == b - a
+  ensures forall i in 0..b - a: result[i] == a + i
+  effects pure
+  example range(2, 5) == [2, 3, 4]
+{ if a == b then [] else [a] ++ range(a + 1, b) }
+
+fn max_of(xs: List[Int]) -> Int
+  requires len(xs) > 0
+  ensures contains(xs, result)
+  ensures forall x in xs: x <= result
+  effects pure
+  example max_of([3, 9, 2]) == 9
+{ match xs { [] => 0 [h, ..t] => if t == [] then h else larger(h, max_of(t)) } }
+
+fn larger(a: Int, b: Int) -> Int
+  requires a == a
+  ensures result >= a and result >= b
+  ensures result == a or result == b
+  effects pure
+  example larger(2, 5) == 5
+{ if a >= b then a else b }
+
+fn min_of(xs: List[Int]) -> Int
+  requires len(xs) > 0
+  ensures contains(xs, result)
+  ensures forall x in xs: x >= result
+  effects pure
+  example min_of([3, 9, 2]) == 2
+{ match xs { [] => 0 [h, ..t] => if t == [] then h else smaller(h, min_of(t)) } }
+
+fn smaller(a: Int, b: Int) -> Int
+  requires a == a
+  ensures result <= a and result <= b
+  ensures result == a or result == b
+  effects pure
+  example smaller(2, 5) == 2
+{ if a <= b then a else b }
+
+fn insert_sorted(x: Int, xs: List[Int]) -> List[Int]
+  requires sorted(xs)
+  ensures sorted(result)
+  ensures len(result) == len(xs) + 1
+  ensures result[0] == x or (len(xs) > 0 and result[0] == xs[0])
+  ensures occurrences(result, x) == occurrences(xs, x) + 1
+  ensures forall y in xs: y == x or occurrences(result, y) == occurrences(xs, y)
+  ensures forall y in result: y == x or occurrences(result, y) == occurrences(xs, y)
+  effects pure
+  example insert_sorted(2, [1, 3]) == [1, 2, 3]
+{ match xs { [] => [x] [h, ..t] => if x <= h then [x] ++ xs else [h] ++ insert_sorted(x, t) } }
+
+fn sort(xs: List[Int]) -> List[Int]
+  requires xs == xs
+  ensures sorted(result)
+  ensures len(result) == len(xs)
+  ensures forall x in xs: occurrences(result, x) == occurrences(xs, x)
+  ensures forall x in result: occurrences(result, x) == occurrences(xs, x)
+  effects pure
+  example sort([3, 1, 2, 1]) == [1, 1, 2, 3]
+{ match xs { [] => [] [h, ..t] => insert_sorted(h, sort(t)) } }
+
+fn tail(xs: List[Int]) -> List[Int]
+  requires len(xs) > 0
+  ensures len(result) == len(xs) - 1
+  ensures xs == [xs[0]] ++ result
+  effects pure
+  example tail([1, 2]) == [2]
+{ match xs { [] => [] [_, ..t] => t } }
